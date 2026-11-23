@@ -77,6 +77,39 @@ def _voz_local() -> str:
 
 VOZ_LOCAL = _voz_local()
 
+
+def _path_hijos() -> str:
+    """PATH mínimo para las etapas: ffmpeg, PowerShell y el intérprete actual.
+
+    Las etapas corren con ``filtered_env`` (default-deny), que no hereda PATH;
+    sin esta lista acotada, ``tts_say.py`` no encuentra PowerShell ni ffmpeg y
+    el render muere con un FileNotFoundError que no dice nada.
+    """
+    candidatos: list[Path] = []
+    entorno = os.environ.get("VE_FFMPEG")
+    if entorno and Path(entorno).is_file():
+        candidatos.append(Path(entorno).parent)
+    for exe in ("ffprobe", "ffmpeg"):
+        encontrado = shutil.which(exe)
+        if encontrado:
+            candidatos.append(Path(encontrado).parent)
+    windir = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    candidatos += [
+        windir / "System32",
+        windir / "System32" / "WindowsPowerShell" / "v1.0",
+        Path(sys.executable or "python").parent,
+    ]
+    vistos, partes = set(), []
+    for candidato in candidatos:
+        clave = str(candidato).lower()
+        if candidato.is_dir() and clave not in vistos:
+            vistos.add(clave)
+            partes.append(str(candidato))
+    return os.pathsep.join(partes)
+
+
+_ENV_HIJOS = {"PATH": _path_hijos()}
+
 # El orden lo manda el skill: no hay imagen sin voz, porque la pelicula se
 # cronometra contra la narracion (timing.json). Ojo: mix_soundtrack.py devuelve
 # AUDIO, no video; el MP4 final se arma aparte, uniendo imagen y mezcla.
@@ -162,7 +195,7 @@ def crear_proyecto(base: Path, nombre: str, titulo: str, piel: str | None = None
         capture_output=True,
         text=True,
         timeout=120,
-        env=filtered_env(_TMP_HIJOS),
+        env=filtered_env(_TMP_HIJOS, extra=_ENV_HIJOS),
         creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     if resultado.returncode != 0:
@@ -240,7 +273,7 @@ def _correr_etapa(carpeta: Path, script: str, extra: tuple[str, ...]) -> None:
         capture_output=True,
         text=True,
         timeout=3600,
-        env=filtered_env(_TMP_HIJOS),
+        env=filtered_env(_TMP_HIJOS, extra=_ENV_HIJOS),
         creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     if resultado.returncode != 0:
@@ -272,7 +305,7 @@ def _unir(carpeta: Path) -> None:
             str(destino),
         ],
         capture_output=True, text=True, timeout=1800,
-        env=filtered_env(_TMP_HIJOS),
+        env=filtered_env(_TMP_HIJOS, extra=_ENV_HIJOS),
         creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     if resultado.returncode != 0:
